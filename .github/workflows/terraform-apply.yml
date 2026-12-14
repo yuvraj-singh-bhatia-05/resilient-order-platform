@@ -70,7 +70,7 @@ jobs:
 
       - name: Apply
         run: |
-          terraform init -input=false -lockfile=readonly -backend-config=backend-dev.hcl
+          terraform init -input=false -backend-config=backend-dev.hcl
           resources="$(terraform state list)"
           if [[ -z "$resources" ]]; then
             echo "::error::Remote state is empty; refusing to apply until the existing state is restored."
