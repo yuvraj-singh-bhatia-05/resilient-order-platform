@@ -23,6 +23,40 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Inspect GitHub OIDC claims
+        run: |
+          node <<'NODE'
+          (async () => {
+            const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+            const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+            if (!requestUrl || !requestToken) {
+              throw new Error("GitHub OIDC request variables are unavailable");
+            }
+
+            const url = new URL(requestUrl);
+            url.searchParams.set("audience", "sts.amazonaws.com");
+            const response = await fetch(url, {
+              headers: { Authorization: `Bearer ${requestToken}` }
+            });
+            if (!response.ok) {
+              throw new Error(`OIDC token request failed with HTTP ${response.status}`);
+            }
+
+            const { value } = await response.json();
+            const payload = JSON.parse(
+              Buffer.from(value.split(".")[1], "base64url").toString("utf8")
+            );
+            console.log(JSON.stringify({
+              issuer: payload.iss,
+              audience: payload.aud,
+              subject: payload.sub
+            }, null, 2));
+          })().catch((error) => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -37,4 +71,9 @@ jobs:
       - name: Apply
         run: |
           terraform init -input=false -lockfile=readonly -backend-config=backend-dev.hcl
+          resources="$(terraform state list)"
+          if [[ -z "$resources" ]]; then
+            echo "::error::Remote state is empty; refusing to apply until the existing state is restored."
+            exit 1
+          fi
           terraform apply -input=false -auto-approve
