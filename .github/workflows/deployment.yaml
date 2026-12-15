@@ -1,27 +1,50 @@
-name: Terraform Apply
+name: Deploy
 
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy to
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: dev
 
 permissions:
   contents: read
   id-token: write
 
 concurrency:
-  group: terraform-dev
+  group: terraform-${{ inputs.environment }}
   cancel-in-progress: false
 
 jobs:
-  apply:
-    name: Apply dev infrastructure
+  provision-infra:
+    name: Provision ${{ inputs.environment }} infrastructure
     runs-on: ubuntu-latest
-    environment: dev
+    environment: ${{ inputs.environment }}
     defaults:
       run:
         working-directory: infra
+    env:
+      TF_ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_environment: ${{ inputs.environment }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Validate environment
+        run: |
+          case "$TF_ENVIRONMENT" in
+            dev|staging|prod) ;;
+            *)
+              echo "::error::Unsupported Terraform environment: $TF_ENVIRONMENT"
+              exit 1
+              ;;
+          esac
 
       - name: Inspect GitHub OIDC claims
         run: |
@@ -68,12 +91,17 @@ jobs:
         with:
           terraform_version: 1.17.3
 
-      - name: Apply
+      - name: Initialize Terraform
+        run: terraform init -input=false -backend-config="backend-${TF_ENVIRONMENT}.hcl"
+
+      - name: Verify dev state
+        if: inputs.environment == 'dev'
         run: |
-          terraform init -input=false -backend-config=backend-dev.hcl
           resources="$(terraform state list)"
           if [[ -z "$resources" ]]; then
-            echo "::error::Remote state is empty; refusing to apply until the existing state is restored."
+            echo "::error::Remote dev state is empty; refusing to apply until the existing state is restored."
             exit 1
           fi
-          terraform apply -input=false -auto-approve
+
+      - name: Apply
+        run: terraform apply -input=false -auto-approve
